@@ -1,0 +1,77 @@
+name: Mirror Small Models
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/mirror-models.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Install huggingface_hub
+        run: pip install -q huggingface_hub
+
+      - name: Download and pack models
+        run: |
+          python3 - << 'EOF'
+          import os, shutil, subprocess, zipfile
+          from huggingface_hub import snapshot_download
+
+          os.makedirs("out", exist_ok=True)
+          patterns = [
+              "*.safetensors", "config.json", "generation_config.json",
+              "tokenizer*", "vocab*", "merges.txt", "special_tokens_map.json"
+          ]
+          tasks = [
+              ("Qwen/Qwen2.5-0.5B-Instruct", "main", "Qwen2.5-0.5B-Instruct"),
+              ("HuggingFaceTB/SmolLM2-135M-Instruct", "main", "SmolLM2-135M-Instruct"),
+          ] + [
+              ("EleutherAI/pythia-14m", rev, f"pythia-14m_{rev}")
+              for rev in ["step0", "step512", "step1000", "step2000", "step4000",
+                          "step8000", "step16000", "step32000", "step64000", "step143000"]
+          ]
+
+          uploaded, skipped = [], []
+          for repo, rev, name in tasks:
+              local_dir = f"dl/{name}"
+              try:
+                  snapshot_download(repo_id=repo, revision=rev, local_dir=local_dir, allow_patterns=patterns)
+                  zip_path = f"out/{name}.zip"
+                  with zipfile.ZipFile(zip_path, "w", [invalid URL]_STORED) as zf:
+                      for root, _, files in os.walk(local_dir):
+                          for f in sorted(files):
+                              full = os.path.join(root, f)
+                              zf.write(full, os.path.relpath(full, local_dir))
+                  if os.path.getsize(zip_path) > int(1.9 * 1024**3):
+                      os.remove(zip_path)
+                      [invalid URL](["7z", "a", "-v1500m", f"out/{name}.7z", local_dir], check=True)
+                  shutil.rmtree(local_dir, ignore_errors=True)
+              except Exception as e:
+                  skipped.append(f"- `{repo}` ({rev}): {e}")
+
+          for fn in sorted(os.listdir("out")):
+              mb = os.path.getsize(f"out/{fn}") / (1024 * 1024)
+              uploaded.append(f"- `{fn}` ({mb:.1f} MB)")
+
+          notes = ["## 附件清单", *uploaded]
+          if skipped:
+              notes += ["", "## 跳过/失败项", *skipped]
+          with open("release_notes.md", "w", encoding="utf-8") as f:
+              f.write("\n".join(notes) + "\n")
+          EOF
+
+      - name: Create Release and upload
+        run: |
+          if ! gh release view v2.0-small-models >/dev/null 2>&1; then
+            gh release create v2.0-small-models --title "v2.0-small-models" --notes-file release_notes.md
+          else
+            gh release edit v2.0-small-models --notes-file release_notes.md
+          fi
+          gh release upload v2.0-small-models out/* --clobber

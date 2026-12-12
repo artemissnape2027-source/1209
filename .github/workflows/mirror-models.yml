@@ -21,7 +21,8 @@ jobs:
       - name: Download and pack models
         run: |
           python3 - << 'EOF'
-          import os, shutil, subprocess, zipfile
+          import os, shutil, subprocess
+          from zipfile import ZipFile
           from huggingface_hub import snapshot_download
 
           os.makedirs("out", exist_ok=True)
@@ -44,14 +45,14 @@ jobs:
               try:
                   snapshot_download(repo_id=repo, revision=rev, local_dir=local_dir, allow_patterns=patterns)
                   zip_path = f"out/{name}.zip"
-                  with zipfile.ZipFile(zip_path, "w", [invalid URL]_STORED) as zf:
+                  with ZipFile(zip_path, "w", 0) as zf:
                       for root, _, files in os.walk(local_dir):
                           for f in sorted(files):
                               full = os.path.join(root, f)
                               zf.write(full, os.path.relpath(full, local_dir))
                   if os.path.getsize(zip_path) > int(1.9 * 1024**3):
                       os.remove(zip_path)
-                      [invalid URL](["7z", "a", "-v1500m", f"out/{name}.7z", local_dir], check=True)
+                      subprocess.check_call(["7z", "a", "-v1500m", f"out/{name}.7z", local_dir])
                   shutil.rmtree(local_dir, ignore_errors=True)
               except Exception as e:
                   skipped.append(f"- `{repo}` ({rev}): {e}")
@@ -69,9 +70,9 @@ jobs:
 
       - name: Create Release and upload
         run: |
-          if ! gh release view v2.0-small-models >/dev/null 2>&1; then
-            gh release create v2.0-small-models --title "v2.0-small-models" --notes-file release_notes.md
+          if ! gh release view v2.0-small-models -R ${{ github.repository }} >/dev/null 2>&1; then
+            gh release create v2.0-small-models -R ${{ github.repository }} --title "v2.0-small-models" --notes-file release_notes.md
           else
-            gh release edit v2.0-small-models --notes-file release_notes.md
+            gh release edit v2.0-small-models -R ${{ github.repository }} --notes-file release_notes.md
           fi
-          gh release upload v2.0-small-models out/* --clobber
+          gh release upload v2.0-small-models out/* -R ${{ github.repository }} --clobber
